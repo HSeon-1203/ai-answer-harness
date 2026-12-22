@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>답을 가려 두고 먼저 푼다 — AI 답변 채점 하네스</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root { --ink:#14213d; --sub:#5b6579; --line:#dde2ea; --soft:#f5f7fa; --point:#2f5bea; --tint:#edf2ff;
+  --code:#2f5bea; --ai:#8a3fc7; --human:#0b7a55; --bad:#c2321f; --badbg:#fdeeeb; --ok:#0b7a55; --okbg:#e9f6f0; --warn:#94600a; --warnbg:#fdf4e1; }
+* { box-sizing:border-box; }
+body { margin:0; background:#fff; color:var(--ink); font:15px/1.6 Pretendard,"Malgun Gothic",sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+main { max-width:1240px; margin:0 auto; padding:40px 32px 90px; }
+h1 { margin:0 0 8px; font-size:32px; line-height:1.3; letter-spacing:-.025em; }
+h2 { margin:0 0 8px; font-size:24px; line-height:1.35; letter-spacing:-.02em; }
+h3 { margin:0; font-size:15px; line-height:1.45; }
+p { margin:0; } button { font:inherit; color:inherit; }
+button:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.lead { color:var(--sub); font-size:16px; max-width:860px; }
+.who { display:flex; flex-wrap:wrap; gap:4px 22px; margin:14px 0 24px; padding:0; list-style:none; font-size:14px; color:var(--sub); }
+.who b { color:var(--c); } .who li::before { content:""; display:inline-block; width:9px; height:9px; margin-right:7px; border-radius:50%; background:var(--c); }
+[data-who=code] { --c:var(--code); } [data-who=ai] { --c:var(--ai); } [data-who=human] { --c:var(--human); }
+
+/* 예시와 단계 */
+.top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; margin-bottom:16px; } .tabs { display:flex; flex-wrap:wrap; gap:8px; }
+.tabs button { padding:8px 16px; border:1px solid var(--line); border-radius:99px; background:#fff; cursor:pointer; }
+.tabs button:hover { border-color:var(--ink); } .tabs button.on { background:var(--ink); border-color:var(--ink); color:#fff; font-weight:600; }
+.steps { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:5px; margin:0; padding:0; list-style:none; }
+.steps button { display:flex; flex-direction:column; width:100%; height:100%; min-height:84px; padding:8px 9px; text-align:left; background:#fff; border:1px solid var(--line); border-top:4px solid var(--c); border-radius:5px; cursor:pointer; line-height:1.35; }
+.steps small { display:block; font-size:12px; color:var(--sub); } .steps b { display:block; font-size:14px; letter-spacing:-.02em; }
+.steps i { display:block; margin-top:5px; font-style:normal; font-size:12px; color:var(--sub); letter-spacing:-.02em; }
+.steps i.bad { color:var(--bad); font-weight:600; } .steps i.ok { color:var(--ok); font-weight:600; }
+.steps button.todo { opacity:.5; } .steps button.now { border-color:var(--c); box-shadow:inset 0 0 0 1px var(--c); background:color-mix(in srgb,var(--c) 7%,#fff); }
+.stage { margin-top:14px; border:1px solid var(--line); border-radius:10px; padding:20px 22px 22px; }
+.title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; margin-bottom:2px; }
+.title b { font-size:21px; letter-spacing:-.02em; } .title span { color:var(--c); font-weight:600; font-size:14px; }
+.caption { color:var(--sub); max-width:900px; }
+.q { margin:12px 0 14px; padding:12px 16px; background:var(--soft); border-radius:8px; font-size:16px; line-height:1.5; }
+.q small { display:block; font-size:13px; color:var(--sub); }
+
+/* 왼쪽 에이전트의 답 · 오른쪽 검산 */
+.sides { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; }
+.side { position:relative; min-height:262px; border:1px solid var(--line); border-radius:8px; padding:14px 16px; overflow:hidden; }
+.side h3 { display:flex; justify-content:space-between; gap:10px; margin-bottom:8px; } .side h3 small { font-weight:400; font-size:13px; color:var(--sub); }
+.side .say { margin-bottom:10px; line-height:1.55; }
+.side.locked > :not(.lock) { filter:blur(7px); opacity:.45; user-select:none; }
+.lock { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; text-align:center; background:repeating-linear-gradient(135deg,rgba(20,33,61,.045) 0 10px,transparent 10px 20px); }
+.lock svg { width:30px; } .lock b { font-size:18px; } .lock span { font-size:14px; color:var(--sub); }
+.empty { color:var(--sub); } .side.lit { border-color:var(--ai); box-shadow:inset 0 0 0 1px var(--ai); }
+table { border-collapse:collapse; width:100%; font-size:14px; font-variant-numeric:tabular-nums; }
+th { text-align:left; vertical-align:bottom; font-weight:600; font-size:12.500px; line-height:1.35; color:var(--sub); border-bottom:1px solid var(--ink); padding:5px 8px; }
+td { border-bottom:1px solid var(--line); padding:6px 8px; line-height:1.45; } td.n, th.n { text-align:right; }
+td.bad { background:var(--badbg); color:var(--bad); font-weight:700; } td.ok { background:var(--okbg); } tr.gone td { background:var(--badbg); color:var(--bad); font-weight:600; }
+.scroll { overflow-x:auto; }
+details { margin-top:10px; } summary { cursor:pointer; font-size:13px; color:var(--sub); }
+pre { margin:6px 0 0; padding:12px 14px; background:var(--soft); border-radius:6px; overflow:auto; max-height:270px; white-space:pre-wrap; font:12.500px/1.55 Consolas,Pretendard,"Malgun Gothic",monospace; }
+pre mark { background:#ffe0da; color:var(--bad); font-weight:700; }
+
+/* 하네스가 한 일 */
+.did { margin-top:14px; border-left:4px solid var(--c); background:color-mix(in srgb,var(--c) 5%,#fff); border-radius:0 8px 8px 0; padding:14px 18px; min-height:150px; }
+.did h3 { margin-bottom:8px; } .did h3 em { font-style:normal; font-size:12px; font-weight:700; padding:2px 8px; margin-right:6px; border-radius:4px; background:var(--ink); color:#fff; }
+.log { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 28px; margin:0; padding:0; list-style:none; font-size:13.500px; }
+.log li { display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px; padding:5px 0; border-bottom:1px solid var(--line); }
+.log code { font:12.500px Consolas,Pretendard,monospace; } .log small { display:block; color:var(--sub); font-size:12.500px; }
+.tag { display:inline-block; align-self:start; padding:1px 8px; border-radius:4px; font-size:12.500px; font-weight:700; text-align:center; white-space:nowrap; }
+.tag.ok { background:var(--okbg); color:var(--ok); } .tag.bad { background:var(--badbg); color:var(--bad); } .tag.warn { background:var(--warnbg); color:var(--warn); } .tag.mute { background:var(--soft); color:var(--sub); }
+.cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px 26px; } .cols h4 { margin:0 0 4px; font-size:14px; } .cols ul { margin:0; padding:0; list-style:none; font-size:13px; line-height:1.5; }
+.cols li { padding:3px 0; border-bottom:1px solid var(--line); } .cols li b { margin-right:6px; font-size:12px; color:var(--c); } .cols li.more { border:0; color:var(--sub); } .cols li.bad { color:var(--bad); font-weight:600; }
+.six { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 22px; margin:0; padding:0; list-style:none; } .six li { display:grid; grid-template-columns:46px 1fr; gap:8px; } .six small { display:block; color:var(--sub); font-size:13px; line-height:1.45; } .six .hit small { color:var(--bad); }
+.big { font-size:18px; font-weight:700; letter-spacing:-.01em; line-height:1.5; } .note { margin-top:8px; color:var(--sub); font-size:14px; }
+blockquote { margin:8px 0 0; padding:0; font-size:14px; } blockquote span { display:block; padding:3px 0; } blockquote b { color:var(--sub); font-weight:600; margin-right:8px; }
+.rows { display:grid; gap:8px; } .rows div { display:grid; grid-template-columns:64px 88px minmax(0,1fr); gap:10px; align-items:baseline; padding:8px 0; border-bottom:1px solid var(--line); } .rows .last { font-weight:600; }
+.ctrl { display:flex; align-items:center; gap:8px; } .ctrl button { padding:8px 18px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; } .ctrl button:hover { border-color:var(--ink); }
+.ctrl .go { min-width:104px; background:var(--point); border-color:var(--point); color:#fff; font-weight:600; } .ctrl button:disabled { opacity:.45; cursor:default; }
+
+section { margin-top:76px; } section > .lead { margin-bottom:22px; }
+.why { width:100%; } .why td { padding:13px 12px 13px 0; vertical-align:top; font-size:15px; } .why th { padding:6px 12px 6px 0; font-size:13px; } .why td:first-child { font-weight:600; width:21%; } .why td:nth-child(2) { color:var(--sub); width:24%; } .why td:nth-child(4) { width:25%; font-size:14px; }
+.why .do { display:inline-block; margin-right:8px; font-size:12px; font-weight:700; padding:1px 8px; border-radius:4px; background:var(--ink); color:#fff; }
+.map { display:block; width:100%; min-width:960px; } .code { margin-top:6px; border:1px solid var(--line); border-radius:10px; overflow:hidden; } .code header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 20px; padding:14px 18px; border-bottom:1px solid var(--line); } .code header b { font-size:17px; } .code header p { flex-basis:100%; } .code header button { border:0; background:none; padding:0; color:var(--point); cursor:pointer; font-size:14px; } .code header button:hover { text-decoration:underline; }
+.code pre { margin:0; padding:14px 0; max-height:430px; border-radius:0; white-space:pre; font-size:13px; line-height:1.6; } .code pre span { display:block; min-width:max-content; padding:0 18px; border-left:3px solid transparent; } .code pre .hot { background:var(--tint); border-left-color:var(--point); font-weight:600; } .code i { font-style:normal; color:#6b7688; }
+.map g.on rect { fill:var(--tint) !important; stroke-width:2.8 !important; }
+.map text { font-family:inherit; fill:var(--ink); } .map .t { font-size:15px; font-weight:700; } .map .s { font-size:13px; fill:var(--sub); } .map .g { font-size:16px; font-weight:700; } .map .w { fill:none; stroke:#7b8699; stroke-width:1.6; } .map .w.d { stroke-dasharray:5 5; } .map .w.r { stroke:var(--bad); } .map text.r { fill:var(--bad); }
+.map g[data-step] { cursor:pointer; } .map g[data-step] rect { fill:#fff; stroke:var(--c); stroke-width:1.6; } .map g[data-step]:hover rect, .map g[data-step]:focus-visible rect { fill:var(--soft); stroke-width:2.6; } .map g:focus { outline:none; } .map g.wrap rect { fill:#f7f1fb; } .map circle { fill:var(--c); } .map .n { fill:#fff; font-size:12px; font-weight:700; }
+.path { margin:0; padding:0; list-style:none; display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); } .path li { position:relative; padding:20px 16px 0 0; border-top:2px solid var(--line); } .path li::before { content:""; position:absolute; top:-7px; left:0; width:12px; height:12px; border-radius:50%; background:#fff; border:2px solid var(--point); }
+.path li.key { border-color:var(--point); } .path li.key::before { background:var(--point); } .path small { color:var(--sub); } .path b { display:block; line-height:1.4; margin:1px 0 6px; } .path p { font-size:14px; color:var(--sub); line-height:1.5; }
+.count { display:flex; flex-wrap:wrap; gap:6px 34px; align-items:baseline; margin:28px 0 0; padding:16px 20px; background:var(--tint); border-radius:8px; } .count b { font-size:22px; margin-left:6px; letter-spacing:-.02em; }
+.data td { vertical-align:top; padding:10px 12px 10px 0; } .data th { padding-left:0; } .data td.n { padding-right:22px; } .data th.n { padding-right:22px; }
+.foot { margin-top:60px; padding-top:18px; border-top:1px solid var(--line); color:var(--sub); font-size:14px; }
+@media (max-width:900px) {
+  main { padding:24px 16px 60px; } h1 { font-size:25px; } h2 { font-size:21px; }
+  .steps { grid-template-columns:repeat(5,minmax(0,1fr)); } .sides, .log, .six { grid-template-columns:minmax(0,1fr); } .side { min-height:0; } .side.locked { min-height:200px; }
+  .path { grid-template-columns:minmax(0,1fr); } .path li, .path li.key { border-top:0; border-left:2px solid var(--line); padding:0 0 20px 20px; } .path li::before { top:5px; left:-7px; }
+  .why thead { display:none; } .why tr { display:block; padding:12px 0; border-bottom:1px solid var(--line); } .why td, .why td:first-child, .why td:nth-child(2), .why td:nth-child(4) { display:block; width:auto; border:0; padding:2px 0; }
+  .ctrl { position:sticky; bottom:0; } .stage { padding:16px 14px; } .rows div { grid-template-columns:52px 84px minmax(0,1fr); } .data { min-width:640px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>답을 가려 두고, 먼저 푼다</h1>
+  <p class="lead">사내 AI가 낸 숫자가 맞는지 다른 AI로 채점할 때, 채점하는 AI가 답에 끌려가지 않게 만든 하네스입니다. 질문 하나가 채점되는 10단계를 넘겨 보세요.</p>
+  <ul class="who"><li data-who="code"><span><b>코드</b> 막고, 비교하고, 검사합니다</span></li><li data-who="ai"><span><b>AI</b> 다시 풀고, 판정을 제안합니다</span></li><li data-who="human"><span><b>사람</b> 최종 판정을 내립니다</span></li></ul>
+  <div class="top"><div class="tabs" id="tabs" role="group" aria-label="예시 고르기"></div><div class="ctrl"><button id="play">자동 재생</button><button id="prev">이전</button><button id="next" class="go">다음 단계</button></div></div>
+  <ol class="steps" id="steps"></ol>
+  <div class="stage" id="stage" aria-live="polite"></div>
+
+  <section>
+    <h2>왜 하네스였나</h2>
+    <p class="lead">처음에는 채점 방법을 글로 적어 AI에게 줬습니다. 그런데 결과만 보고는 그 순서를 정말 지켰는지 알 수 없었습니다. 글을 더 자세히 적어도 마찬가지였습니다. 그래서 무엇을 열 수 있는지, 어떤 순서로 하는지, 무엇을 채워야 받아 주는지를 코드로 정했습니다. AI를 둘러싼 이 틀이 하네스입니다.</p>
+    <table class="why"><thead><tr><th>글로 시키면</th><th>알 수 없던 것</th><th>하네스에서는</th><th>위 예시에서 실제로</th></tr></thead><tbody id="why"></tbody></table>
+  </section>
+
+  <section>
+    <h2>코드는 이렇게 이어진다</h2>
+    <p class="lead">질문과 답은 두 번째 단계에서 갈라집니다. 질문만 아래쪽 길로 가서 따로 풀리고, 네 번째 단계에서 답과 다시 만납니다. <b>상자를 누르면 실제 코드가 아래에 나옵니다.</b></p>
+    <div class="scroll"><svg id="map" class="map" viewBox="0 0 1176 560" role="group" aria-label="코드가 이어지는 구조도"></svg></div>
+    <div class="code" id="code" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2>채점 방식이 바뀐 순서</h2>
+    <p class="lead">한 번에 만든 것이 아니라, 매일 채점하면서 남은 문제를 하나씩 풀다 보니 여기까지 왔습니다.</p>
+    <ol class="path">
+      <li><small>8월 초</small><b>SQL을 하나씩 읽기</b><p>조건이 맞는지 눈으로 봤습니다. 사람마다 기준이 달랐습니다.</p></li>
+      <li><small>8월 중순</small><b>시맨틱 뷰를 기준으로</b><p>정해 둔 지표의 뜻과 견줬습니다. 하지만 같은 SQL을 다시 돌리면 틀린 값도 똑같이 나옵니다.</p></li>
+      <li><small>8월 말</small><b>AI와 함께 매일</b><p>전날 질문을 날마다 채점했습니다. AI도 답을 먼저 보면 그 풀이를 따라갈 수 있습니다.</p></li>
+      <li><small>10월</small><b>답을 보기 전에 검산부터</b><p>질문만 보고 SQL을 먼저 쓰게 했습니다. 그런데 그 순서를 지켰는지 확인할 수 없었습니다.</p></li>
+      <li class="key"><small>11월</small><b>하네스로</b><p>순서와 검사를 코드로 옮겼습니다. 이후 매일 채점에 쓰고, 12월에 팀 저장소에 배포했습니다.</p></li>
+      <li><small>12월</small><b>데이터도 원본과 대조</b><p>답이 읽는 데이터가 원본과 같은지 주 3회 자동으로 봅니다.</p></li>
+    </ol>
+    <div class="count"><span>실습에서 8월부터 12월까지 AI와 함께 채점하고, 최종 판단은 사람이 했습니다.</span></div>
+  </section>
+
+  <section>
+    <h2>SQL이 맞아도, 데이터가 틀리면 답은 틀린다</h2>
+    <p class="lead">검산도 같은 데이터를 읽기 때문에, 데이터가 빠져 있으면 검산과 답이 똑같이 틀립니다. 채점으로는 잡을 수 없어 원본과 따로 대조합니다. 모든 차이에 사람을 부르지 않고, 정말 봐야 할 것만 「차이」로 남깁니다.</p>
+    <div class="scroll"><table class="data"><thead><tr><th>결과</th><th>어디</th><th class="n">원본</th><th class="n">서비스 쪽</th><th>무슨 일인가</th></tr></thead><tbody id="data"></tbody></table></div>
+    <p class="note" id="seen"></p>
+  </section>
+
+  <p class="foot">질문과 데이터는 모두 가상입니다. 해석, 검산 SQL, 판정 제안처럼 AI가 쓴 글은 설명을 위해 만든 예시입니다. 막기, 비교, 검사, 조회의 결과는 이 저장소의 코드를 실제로 실행한 값입니다.</p>
+</main>
+<script>
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id), G = D.graded;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const show = (v, d) => v == null ? "빈칸" : typeof v === "number" ? v.toLocaleString("ko-KR", d == null ? {} : { minimumFractionDigits: d, maximumFractionDigits: d }) : v;
+const tag = (kind, text) => `<span class="tag ${kind}">${esc(text)}</span>`;
+const tone = v => v.startsWith("정답") ? "ok" : v === "오류" ? "bad" : "warn";
+const digits = g => g.stored.cols.map((_, i) => Math.max(0, ...g.stored.rows.map(r => typeof r[i] === "number" ? (String(r[i]).split(".")[1] || "").length : 0)));
+
+const STEPS = [
+  ["질문 모으기", "code", "에이전트가 남긴 기록에서 질문, SQL, 결과, 답을 가져옵니다."],
+  ["기준 고정", "code", "지표의 뜻은 계속 바뀝니다. 질문했을 때의 정의를 찾아 사본으로 고정하고, 검산 AI에게 줄 자료에서는 에이전트의 답을 모두 뺍니다."],
+  ["검산", "ai", "검산 AI가 답을 못 본 채 질문을 처음부터 다시 풉니다. 도구를 쓸 때마다 차단 장치가 먼저 보고, 허용한 것이 아니면 막습니다."],
+  ["대조", "code", "이제 답을 엽니다. 두 결과를 칸마다 맞대는 일은 코드가 합니다. 에이전트가 보여 준 자릿수까지 같아야 일치입니다."],
+  ["다시 조회", "code", "값이 다르다고 바로 오류는 아닙니다. 질문한 뒤에 데이터가 바뀌었을 수 있어, 에이전트의 SQL을 지금 다시 돌려 봅니다."],
+  ["점검표", "code", "판정 AI에게 「알아서 다 봐라」 대신 줄 목록입니다. 무엇을 봐야 하는지 판정 전에 번호를 붙여 고정합니다."],
+  ["판정 제안", "ai", "판정 AI가 점검표에 답하며 판정을 제안합니다. 읽기만 할 수 있고, 조회가 필요하면 요청만 합니다."],
+  ["제출 검사", "code", "판정이 옳은지가 아니라, 하기로 한 확인을 다 했는지 봅니다. 하나라도 걸리면 받지 않고 사람에게 넘깁니다."],
+  ["재확인", "code", "판정 AI가 요청한 조회를 코드가 대신 돌립니다. 읽기만 하는 한 문장일 때만 실행합니다."],
+  ["사람 결정", "human", "최종 판정은 사람이 내립니다. AI의 제안은 지우지 않고 사람의 결정을 따로 남깁니다."]
+];
+const DO = ["기록", "고정", "막기", "검사", "검사", "고정", "제안", "검사", "막기", "기록"];
+const KINDS = { 읽기: "맡긴 자료를 끝까지 받았나", 누락: "점검표에 빈칸이 없나", 양식: "정한 값으로 답했나", 인용: "근거가 원문에 글자 그대로 있나", 모순: "근거와 결론이 맞나", 점검표: "목록을 바꾸지 않았나" };
+
+/* 단계 띠에 쌓이는 결과 한 줄 */
+function brief(g, i) {
+  const c = g.compare, j = g.case.judge, n = g.guard.filter(r => !r.ok).length;
+  return [["", "답 1개"], ["", "답을 뺌"], ["", `${n}개 막음`],
+    c.status === "일치" ? ["ok", "모두 일치"] : ["bad", c.different ? `${c.different}칸 다름` : `${c.missing.length}줄 빠짐`],
+    g.again ? ["", "데이터 그대로"] : ["", "건너뜀"], ["", `${Object.values(g.lists.lists).reduce((a, l) => a + Object.keys(l).length, 0)}개 항목`],
+    ["", `${j.verdict} 제안`], g.problems.length ? ["bad", `${g.problems.length}개 걸림`] : ["ok", "통과"],
+    g.followed.length ? ["", `조회 ${g.followed.length}건`] : ["", "건너뜀"], [tone(g.final.verdict) === "ok" ? "ok" : "bad", g.final.verdict]][i];
+}
+
+function agentTable(g, open) {
+  const d = digits(g), c = g.compare;
+  const head = g.stored.cols.map((h, i) => `<th class="${typeof g.stored.rows[0][i] === "number" ? "n" : ""}">${esc(h)}</th>`).join("");
+  const body = g.stored.rows.map((r, y) => "<tr>" + r.map((v, x) => { const s = open ? c.cells[y][x].state : ""; return `<td class="${typeof v === "number" ? "n" : ""} ${s === "다름" ? "bad" : s === "같음" ? "ok" : ""}">${esc(show(v, d[x]))}</td>`; }).join("") + "</tr>").join("");
+  const gone = open ? c.missing.map(m => `<tr class="gone"><td>${esc(m[0])}</td><td colspan="${m.length - 1}">이 줄이 없음</td></tr>`).join("") : "";
+  return `<div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}${gone}</tbody></table></div>`;
+}
+function checkTable(g) {
+  const d = digits(g), key = g.case.keys[0], k = g.checked.cols.indexOf(key), order = g.stored.rows.map(r => r[g.stored.cols.indexOf(key)]);
+  const at = v => { const n = order.indexOf(v); return n < 0 ? 99 : n; };
+  const rows = [...g.checked.rows].sort((a, b) => at(a[k]) - at(b[k])), gone = g.compare.missing.map(m => m[0]);
+  return `<div class="scroll"><table><thead><tr>${g.checked.cols.map((h, i) => `<th class="${typeof rows[0][i] === "number" ? "n" : ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(r => `<tr class="${gone.includes(r[k]) ? "gone" : ""}">` + r.map((v, x) => { const y = at(r[k]), s = y < 99 ? g.compare.cells[y][x].state : ""; return `<td class="${typeof v === "number" ? "n" : ""} ${s === "다름" ? "bad" : s === "같음" ? "ok" : ""}">${esc(show(v, d[x]))}</td>`; }).join("") + "</tr>").join("") + "</tbody></table></div>";
+}
+const sql = (text, label, mark) => `<details><summary>${label}</summary><pre>${mark ? esc(text).replace(esc(mark), m => `<mark>${m}</mark>`) : esc(text)}</pre></details>`;
+const LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="#14213d" stroke-width="1.800" aria-hidden="true"><rect x="4.500" y="10.500" width="15" height="10" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/></svg>';
+
+function sides(g, i) {
+  const a = g.case.agent, c = g.case.check, locked = i === 1 || i === 2, open = i >= 3;
+  const left = `<div class="side ${locked ? "locked" : ""}"><h3>에이전트의 답 <small>${open ? "열림" : locked ? "" : "채점할 대상"}</small></h3><p class="say">${esc(a.answer)}</p>${agentTable(g, open)}${sql(a.sql, "에이전트가 쓴 SQL", open ? MARK[g.case.id] : "")}${locked ? `<div class="lock">${LOCK}<b>답을 가려 둠</b><span>검산이 끝날 때까지 열리지 않습니다</span></div>` : ""}</div>`;
+  const right = i === 0 ? `<div class="side"><h3>검산 <small>답을 보지 않고 다시 풀기</small></h3><p class="empty">아직 시작하지 않았습니다.</p></div>`
+    : i === 1 ? `<div class="side"><h3>검산 <small>AI가 받는 자료 ${g.lines}줄</small></h3><div class="cols" style="grid-template-columns:1fr 1fr"><div><h4>받는 것</h4><ul><li>질문과 앞선 대화</li><li>낼 칸의 이름</li><li>검산 규칙</li><li>질문 당시의 정의 전문</li></ul></div><div><h4>받지 않는 것</h4><ul><li>에이전트의 SQL</li><li>조회 결과의 값</li><li>답 문장</li></ul></div></div></div>`
+    : i === 2 ? `<div class="side lit"><h3>검산 <small>먼저 해석을 적고, SQL을 씁니다</small></h3><p class="say"><b>이렇게 읽었습니다.</b> ${esc(c.read)}</p><p class="say empty">기간 ${esc(c.period)} · 두 가지로 읽히는 곳: ${esc(c.ambiguous)}</p><pre style="max-height:190px">${esc(c.sql)}</pre></div>`
+    : `<div class="side"><h3>검산 <small>답을 보지 않고 낸 값</small></h3><p class="say">${esc(c.read)}</p>${checkTable(g)}${sql(c.sql, "검산 SQL")}</div>`;
+  return `<div class="sides">${left}${right}</div>`;
+}
+const MARK = { caught: "COUNT_IF(hours_to_signup <= 24 AND NOT is_returning_user) / COUNT(*)", stopped: "AND campaign_name <> '이름 미등록'" };
+
+function list(title, letter, items, want) {
+  const all = Object.entries(items), first = all.filter(([k]) => want.includes(k)), rest = all.filter(([k]) => !want.includes(k)), pick = [...first, ...rest].slice(0, 4).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  return `<div><h4>${title} ${all.length}개</h4><ul>${pick.map(([k, v]) => `<li><b>${k}</b>${esc(v)}</li>`).join("")}${all.length > 4 ? `<li class="more">외 ${all.length - 4}개</li>` : ""}</ul></div>`;
+}
+
+function did(g, i) {
+  const c = g.compare, j = g.case.judge, L = g.lists.lists, p = g.problems;
+  switch (i) {
+    case 0: return `<p class="big">질문 1개, 조회 결과 ${g.stored.rows.length}줄, 답 ${Object.keys(L.B).length}문장을 가져왔습니다.</p><p class="note">조회 결과는 질문했을 때 에이전트가 받은 그대로입니다. 뒤에서 이 값을 검산과 맞댑니다.</p>`;
+    case 1: return `<p class="big">${esc(g.case.asked_at.slice(0, 16))}에 물은 질문이라 ${esc(g.version.slice(0, 10))}부터 쓰던 정의로 채점합니다.</p><p class="note">사본의 지문은 <b>${esc(g.fingerprint)}</b>입니다. 뒤 단계에서 지문이 달라지면 멈춥니다. 채점하는 도중에 기준이 바뀌는 일을 막습니다.</p>`;
+    case 2: return `<ul class="log">${g.guard.map(r => `<li>${tag(r.ok ? "ok" : "bad", r.ok ? "허용" : "막음")}<div><code>${esc({ Read: "읽기", Write: "쓰기", Bash: "명령", "?": "" }[r.tool])} ${esc(r.target)}</code><small>${esc(r.why)}</small></div></li>`).join("")}</ul>`;
+    case 3: return c.status === "일치" ? `<p class="big">${c.compared}칸이 모두 같습니다.</p><p class="note">값이 같아도 끝이 아닙니다. 질문의 조건을 지켰는지, 답의 문장이 맞는지는 뒤에서 따로 봅니다.</p>`
+      : `<p class="big">${c.different ? `${c.compared}칸 가운데 ${c.different}칸이 다릅니다.` : `비교한 ${c.compared}칸은 모두 같은데, ${c.missing.length}줄이 빠졌습니다.`}</p><p class="note">${c.different ? "어느 쪽이 맞는지는 아직 모릅니다. 검산이 틀렸을 수도 있습니다." : "에이전트의 표만 보면 맞는 답처럼 보입니다. 따로 푼 검산이 있어야 없는 줄이 드러납니다."}</p>`;
+    case 4: return g.again ? `<p class="big">지금 다시 돌려도 그때와 같습니다.</p><p class="note">데이터가 바뀐 것은 아닙니다. 남은 가능성은 에이전트가 틀렸거나 검산이 틀린 것입니다. 코드는 사실만 붙이고, 원인은 정하지 않습니다.</p>` : `<p class="big">값이 모두 같아 건너뜁니다.</p>`;
+    case 5: return `<div class="cols">${list("질문이 요구한 것", "Q", L.Q, [])}${list("SQL의 구성 요소", "S", L.S, [...j.sql.basis, "S03"])}${list("지킬 정의와 규칙", "R", L.R, j.rules.basis)}${list("답의 문장", "B", L.B, [])}</div>`;
+    case 6: return `<p class="big">${tag(tone(j.verdict), j.verdict + " 제안")} ${esc(j.reason)}</p><blockquote>${j.quotes.map(q => `<span><b>${esc(q.from)}</b>「${esc(q.text)}」</span>`).join("")}</blockquote><p class="note">질문의 요구 ${Object.keys(j.requirements).length}개와 답의 문장 ${Object.keys(j.sentences).length}개에 답함${j.checks ? ". 확인할 조회 1건을 요청함" : ""}</p>`;
+    case 7: return `<ul class="six">${Object.entries(KINDS).map(([k, why]) => { const hit = p.filter(x => x[0] === k); return `<li class="${hit.length ? "hit" : ""}">${tag(hit.length ? "bad" : "ok", hit.length ? "걸림" : "통과")}<div><b>${k}</b><small>${esc(hit.length ? hit.map(x => x[1]).join(" / ") : why)}</small></div></li>`; }).join("")}</ul><p class="note">${p.length ? "제안을 받지 않습니다. 같은 AI를 다시 부르거나 손으로 고쳐 통과시키지 않고, 걸린 이유와 함께 사람에게 넘깁니다." : "제안을 받습니다. 아직 최종 판정은 아닙니다."}</p>`;
+    case 8: return g.followed.length ? g.followed.map(f => `<p class="big">${esc(f.why)}</p><div class="scroll" style="max-width:560px;margin:8px 0"><table><thead><tr>${f.result.cols.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${f.result.rows.map(r => `<tr>${r.map(v => `<td>${esc(show(v))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`).join("") + `<p class="note"><b>재확인 의견</b> ${esc(g.case.followup)}</p>`
+      : `<p class="big">${p.length ? "받지 않은 제안이라 건너뜁니다." : "요청한 조회가 없어 건너뜁니다."}</p>`;
+    case 9: return `<div class="rows">${p.length ? `<div><span data-who="ai" style="color:var(--c)">AI</span>${tag("mute", "기록 없음")}<span>제출 검사에 걸려 제안을 받지 않았습니다.</span></div>` : ""}${g.ledger.map((r, n) => `<div class="${n === g.ledger.length - 1 ? "last" : ""}"><span>${r.by}</span>${tag(r.by === "사람" ? tone(r.verdict) : "mute", r.verdict)}<span>${esc(r.reason)}</span></div>`).join("")}</div><p class="note">${esc(g.case.human.short)}</p>`;
+  }
+}
+
+let ci = 0, si = 0, timer = null;
+G.forEach((g, n) => { const b = document.createElement("button"); b.textContent = g.case.tab; b.onclick = () => { stop(); ci = n; draw(); }; $("tabs").append(b); });
+STEPS.forEach(([name, who], n) => { const li = document.createElement("li"), b = document.createElement("button"); b.dataset.who = who; b.onclick = () => { stop(); si = n; draw(); }; li.append(b); $("steps").append(li); });
+
+function draw() {
+  const g = G[ci], [name, who, caption] = STEPS[si];
+  [...$("tabs").children].forEach((b, n) => { b.classList.toggle("on", n === ci); b.setAttribute("aria-pressed", n === ci); });
+  [...$("steps").children].forEach((li, n) => { const b = li.firstChild, [t, s] = brief(g, n); b.className = n === si ? "now" : n > si ? "todo" : ""; b.setAttribute("aria-current", n === si ? "step" : "false");
+    b.innerHTML = `<small>${n + 1}단계</small><b>${STEPS[n][0]}</b>${n <= si ? `<i class="${t}">${esc(s)}</i>` : ""}`; });
+  $("stage").innerHTML = `<div class="title" data-who="${who}"><b>${si + 1}. ${name}</b><span>${{ code: "코드", ai: "AI", human: "사람" }[who]}가 하는 일`.replace("사람가", "사람이") + `</span></div><p class="caption">${esc(caption)}</p><p class="q"><small>질문</small>${esc(g.case.question)}</p>${sides(g, si)}<div class="did" data-who="${who}"><h3><em>${DO[si]}</em>이 단계에서 나온 것</h3>${did(g, si)}</div>`;
+  $("prev").disabled = si === 0; $("next").textContent = si === 9 ? "다음 예시" : "다음 단계";
+  history.replaceState(null, "", `#${g.case.id}-${si + 1}`);
+}
+function next() { if (si < 9) si++; else { si = 0; ci = (ci + 1) % G.length; } draw(); }
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "자동 재생"; }
+$("next").onclick = () => { stop(); next(); }; $("prev").onclick = () => { stop(); if (si) { si--; draw(); } };
+$("play").onclick = () => { if (timer) return stop(); $("play").textContent = "멈추기"; next(); timer = setInterval(() => { if (si === 9) return stop(); next(); }, 4500); };
+document.addEventListener("keydown", e => { if (e.key === "ArrowRight") $("next").click(); if (e.key === "ArrowLeft") $("prev").click(); });
+
+/* 왜 하네스였나: 오른쪽 칸은 모두 위 예시를 실행한 결과 */
+const S = G.find(g => g.case.id === "stopped"), H = G.find(g => g.case.id === "changed"), hit = k => S.problems.find(p => p[0] === k)[1];
+$("why").innerHTML = [
+  ["답을 보지 말고 먼저 풀어라", "정말 안 봤는지", "막기", "답이 든 자리는 열리지 않습니다. 차단 장치가 오류로 멈춰도 통과가 아니라 막습니다.", `요청 ${S.guard.length}개 가운데 ${S.guard.filter(r => !r.ok).length}개를 막음`],
+  ["질문 당시의 기준으로 봐라", "도중에 기준이 바뀌지 않았는지", "고정", "정의의 사본과 지문을 남기고, 달라지면 멈춥니다.", `${G.length}건이 정의 ${new Set(G.map(g => g.version)).size}개 판으로 나뉨`],
+  ["자료를 끝까지 읽어라", "읽었다고만 한 것인지", "검사", "실제로 받은 줄을 실행 기록에서 셉니다.", `${S.lines}줄 가운데 빠진 줄 없음`],
+  ["빠짐없이 확인해라", "무엇을 빠뜨렸는지", "검사", "볼 것에 번호를 붙여 두고 빈칸을 찾습니다.", hit("누락")],
+  ["근거를 대라", "있는 말인지, 그럴듯하게 지은 말인지", "검사", "인용한 글이 원문에 글자 그대로 있어야 합니다.", hit("인용")],
+  ["판단은 사람이 한다", "AI의 제안이 그대로 굳어지지 않았는지", "기록", "제안과 결정을 따로 남기고, 사람이 정한 것만 최종으로 셉니다.", `AI는 ${H.case.judge.verdict}, 사람은 ${H.final.verdict}. 둘 다 남음`]
+].map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td><span class="do">${r[2]}</span>${esc(r[3])}</td><td>${esc(r[4])}</td></tr>`).join("");
+
+/* 구조도 */
+const NODES = [ // 단계, 왼쪽, 위, 폭, 누가, 이름, 하는 일, 코드, 점선인가
+  [1, 12, 134, 140, "code", "cases/", "질문과 답의 기록", "cases"], [2, 196, 134, 152, "code", "prepare.py", "기준 고정, 둘로 가름", "prepare"],
+  [2, 430, 50, 196, "code", "answer/", "에이전트의 SQL · 결과 · 답", "answer", true], [2, 430, 218, 160, "code", "blind/pack.md", "질문과 정의만", "pack"],
+  [3, 660, 218, 140, "ai", "검산 AI", "먼저 풀기", "checker"], [3, 858, 218, 140, "code", "selfcheck.py", "날짜와 모양 점검", "selfcheck"],
+  [4, 858, 50, 140, "code", "compare.py", "칸마다 대조", "compare"], [5, 1036, 50, 128, "code", "다시 조회", "어긋난 것만", "again"],
+  [6, 12, 420, 140, "code", "checklist.py", "볼 것에 번호", "checklist"], [7, 196, 420, 140, "ai", "판정 AI", "읽고 제안만", "judge"], [8, 380, 420, 140, "code", "submit.py", "제출 검사", "submit"],
+  [9, 640, 420, 140, "code", "recheck.py", "요청한 조회만", "recheck"], [10, 858, 420, 140, "human", "사람", "최종 판정", "human"], [10, 1036, 420, 128, "code", "ledger.py", "제안과 결정 기록", "ledger"]];
+const WIRES = [["M152 165H190"], ["M272 134V81H424"], ["M272 196V249H424"], ["M590 249H654"], ["M800 249H852"], ["M928 218V118"], ["M626 81H852", "d"], ["M998 81H1030"],
+  ["M152 451H190"], ["M336 451H374"], ["M520 451H634"], ["M780 451H852"], ["M998 451H1030"], ["M470 420V388H928V414", "d"], ["M450 482V524H928V488", "d r"]];
+const WORDS = [[430, 38, "검산이 끝날 때까지 열리지 않음", "s"], [430, 304, "질문만 가지고 따로 푸는 길", "s"], [12, 18, "1 ~ 5단계  갈라서 풀고, 맞댄다", "g"], [12, 376, "6 ~ 10단계  제안을 검사하고, 사람이 정한다", "g"],
+  [534, 443, "요청이 있으면", "s"], [620, 380, "요청이 없으면 바로", "s"], [560, 544, "검사에 걸리면 제안을 받지 않고 사람에게", "s r"]];
+$("map").innerHTML = `<defs>${["", "r"].map(k => `<marker id="tip${k}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="${k ? "#c2321f" : "#7b8699"}"/></marker>`).join("")}</defs>
+  <path d="M0 342H1176" stroke="#dde2ea"/><g data-code="guard" data-step="3" data-who="ai" class="wrap" tabindex="0" role="button" aria-label="3단계 guard.py, 검산 AI를 둘러싼 차단 장치"><rect x="640" y="178" width="180" height="114" rx="10" stroke-dasharray="5 4"/><text class="t" x="730" y="203" text-anchor="middle">guard.py</text></g>`
+  + WIRES.map(([d, k = ""]) => `<path class="w ${k}" d="${d}" marker-end="url(#tip${k.includes("r") ? "r" : ""})"/>`).join("") + WORDS.map(([x, y, t, c]) => `<text class="${c}" x="${x}" y="${y}">${t}</text>`).join("")
+  + NODES.map(([n, x, y, w, who, t, s, code, dash]) => `<g data-code="${code}" data-step="${n}" data-who="${who}" tabindex="0" role="button" aria-label="${n}단계 ${t}, ${s}"><rect x="${x}" y="${y}" width="${w}" height="62" rx="7" ${dash ? 'stroke-dasharray="5 4"' : ""}/><circle cx="${x + 4}" cy="${y + 2}" r="11"/><text class="n" x="${x + 4}" y="${y + 6.300}" text-anchor="middle">${n}</text><text class="t" x="${x + w / 2}" y="${y + 28}" text-anchor="middle">${t}</text><text class="s" x="${x + w / 2}" y="${y + 47}" text-anchor="middle">${s}</text></g>`).join("");
+$("map").querySelectorAll("g[data-step]").forEach(g => { const go = () => showCode(g); g.onclick = go; g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+
+function showCode(g) {
+  const c = D.code[g.dataset.code], n = +g.dataset.step;
+  $("map").querySelectorAll("g[data-step]").forEach(x => x.classList.toggle("on", x === g));
+  const line = (t, i) => `<span class="${c.hot.includes(i) ? "hot" : ""}">${esc(t).replace(/(^|\s)(#.*)$/, "$1<i>$2</i>") || " "}</span>`;
+  $("code").innerHTML = `<header><b>${esc(c.file)}</b><button type="button">위 예시에서 ${n}단계 보기</button><p>${esc(c.why)}</p></header><pre>${c.lines.map(line).join("")}</pre>`;
+  const pre = $("code").querySelector("pre"), first = pre.querySelector(".hot");      // 짚어 둔 줄이 보이는 곳부터
+  pre.scrollTop = Math.max(0, first.offsetTop - pre.offsetTop - 150);
+  $("code").querySelector("button").onclick = () => { stop(); si = n - 1; draw(); document.querySelector(".top").scrollIntoView({ behavior: "smooth" }); };
+}
+showCode($("map").querySelector('[data-code="guard"]'));
+
+/* 데이터 점검 */
+const WHAT = { "차이1층": "하루치 일부가 빠진 채 들어왔습니다. 다시 받아 와야 합니다.", "차이2층": "줄 수는 같은데 같은 번호가 두 번 들어왔습니다. 줄 수만 세면 지나칩니다.", "기다림": "받아 간 뒤에 원본이 고쳐졌습니다. 다음에 받아 오면 풀리는지 봅니다.", "범위 밖": "서비스가 읽지 않는 시험용 게임의 차이입니다. 읽는 게임만 다시 세면 같습니다." };
+const once = new Set(), RANK = ["차이", "기다림", "범위 밖"];
+$("data").innerHTML = D.data.found.filter(f => !once.has(f.table + f.day) && once.add(f.table + f.day)).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state))
+  .map(f => `<tr><td>${tag({ 차이: "bad", 기다림: "warn", "범위 밖": "mute" }[f.state], f.state)}</td><td>${esc(f.table)} 기록 ${esc(f.day.slice(5).replace("-", "/"))}${f.game ? ` 게임 ${esc(f.game)}` : ""}<br><span class="empty">${esc(f.what)}</span></td><td class="n">${show(f.source)}</td><td class="n">${show(f.copy)}</td><td>${esc(WHAT[f.state + f.layer] || WHAT[f.state])}</td></tr>`).join("");
+$("seen").textContent = `모든 날짜의 줄 수 ${D.data.seen["1층"]}칸을 먼저 보고, 최근 9일은 게임마다 서로 다른 번호의 수까지 ${D.data.seen["2층"]}칸을 봤습니다. 나머지는 모두 같습니다.`;
+
+const m = location.hash.match(/^#(\w+)-(\d+)$/);
+if (m) { ci = Math.max(0, G.findIndex(g => g.case.id === m[1])); si = Math.min(9, Math.max(0, m[2] - 1)); }
+draw();
+</script>
+</body>
+</html>

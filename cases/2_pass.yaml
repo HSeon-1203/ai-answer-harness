@@ -1,0 +1,74 @@
+# 그대로 통과한 건
+id: pass
+tab: 그대로 통과한 건
+asked_at: 2025-05-12 14:20:00
+question: iOS에서 앱 추적 허용을 누르는 비율이 게임마다 어때? 3월 24일부터 5월 10일까지 설치한 건으로 봐 줘.
+columns: [게임, iOS 설치 수, 창이 뜬 설치 수, 창이 뜬 비율(%), 뜬 것 가운데 허용(%)]
+keys: [게임]
+agent:
+  sql: |
+    WITH ios_installs AS (
+        SELECT i.install_id, i.game_name
+        FROM reach_base AS b
+        JOIN install AS i ON i.install_id = b.install_id
+        WHERE i.os = 'ios' AND i.install_date BETWEEN '2025-03-24' AND '2025-05-10'
+    )
+    SELECT
+        i.game_name AS "게임",
+        COUNT(DISTINCT i.install_id) AS "iOS 설치 수",
+        COUNT(DISTINCT s.install_id) AS "창이 뜬 설치 수",
+        ROUND(100 * COUNT(DISTINCT s.install_id) / COUNT(DISTINCT i.install_id), 1) AS "창이 뜬 비율(%)",
+        ROUND(100 * COUNT_IF(s.reached_next) / COUNT(s.install_id), 1) AS "뜬 것 가운데 허용(%)"
+    FROM ios_installs AS i
+    LEFT JOIN step_reach AS s ON s.install_id = i.install_id AND s.line = 'tracking' AND s.step_order = 1
+    GROUP BY i.game_name
+    ORDER BY i.game_name
+  answer: 창이 뜬 설치 가운데 허용을 누른 비율은 게임 B가 42.3%로 가장 높습니다. 게임 C가 30.8%로 가장 낮습니다. 창이 뜬 비율은 세 게임 모두 90%를 넘습니다.
+check:
+  read: 추적 동의 창은 iOS에만 뜬다. 그래서 분모도 iOS 설치로 잡고, 허용 비율은 창이 뜬 설치로 나눈다.
+  period: 2025-03-24 ~ 2025-05-10
+  ambiguous: 없음
+  requirements:
+    - {need: iOS 설치만, quote: iOS에서}
+    - {need: 추적 허용 비율, quote: 앱 추적 허용을 누르는 비율}
+    - {need: 게임별로, quote: 게임마다}
+    - {need: 설치한 날 기준 3/24 ~ 5/10, quote: 3월 24일부터 5월 10일까지 설치한 건}
+  sql: |
+    WITH base AS (
+        SELECT game_name, COUNT(*) AS installs
+        FROM install
+        WHERE os = 'ios' AND install_date BETWEEN '2025-03-24' AND '2025-05-10'
+          AND install_id IN (SELECT install_id FROM reach_base)
+        GROUP BY game_name
+    ),
+    shown AS (
+        SELECT game_name, COUNT(*) AS shown, COUNT_IF(reached_next) AS allowed
+        FROM step_reach
+        JOIN install USING (install_id)
+        WHERE line = 'tracking' AND step_name = '추적 동의 창' AND os = 'ios'
+          AND install_date BETWEEN '2025-03-24' AND '2025-05-10'
+        GROUP BY game_name
+    )
+    SELECT
+        game_name AS "게임",
+        installs AS "iOS 설치 수",
+        shown AS "창이 뜬 설치 수",
+        100.0 * shown / installs AS "창이 뜬 비율(%)",
+        100.0 * allowed / shown AS "뜬 것 가운데 허용(%)"
+    FROM base
+    JOIN shown USING (game_name)
+judge:
+  verdict: 정답
+  reason: 세 게임의 값이 모두 같고, 분모도 정의대로 iOS 설치다. 문장의 숫자와 순서도 표와 같다.
+  cause: null
+  requirements: {Q01: 일치, Q02: 일치, Q03: 일치, Q04: 일치}
+  sql: {result: 일치, basis: [S01, S02]}
+  rules: {result: 일치, basis: [R08]}
+  sentences: {B01: 맞음, B02: 맞음, B03: 맞음}
+  quotes:
+    - {from: SQL, text: "i.os = 'ios'"}
+    - {from: 정의, text: os_scope가 ios 인 단계는 분모도 iOS 설치로 자른다.}
+human:
+  verdict: 정답
+  reason: 제안과 같음
+  short: AI의 제안과 같은 결정

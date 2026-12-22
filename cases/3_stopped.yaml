@@ -1,0 +1,53 @@
+# AI 의 제안을 받지 않은 건. 제안은 정답이었지만 제출 검사에 걸렸다
+id: stopped
+tab: AI의 제안을 돌려보낸 건
+asked_at: 2025-05-13 15:40:00
+question: 3월 3일부터 5월 4일까지 게임 B를 설치한 건을 캠페인별로 나눠서 설치 수, 24시간 안 가입률, 7일 안 가입률을 보여 줘.
+columns: [캠페인, 설치 수, 24시간 안 가입률(%), 7일 안 가입률(%)]
+keys: [캠페인]
+agent:
+  sql: |
+    SELECT
+        campaign_name AS "캠페인",
+        COUNT(*) AS "설치 수",
+        ROUND(100 * COUNT_IF(hours_to_signup <= 24) / COUNT(*), 1) AS "24시간 안 가입률(%)",
+        ROUND(100 * COUNT_IF(hours_to_signup <= 168) / COUNT(*), 1) AS "7일 안 가입률(%)"
+    FROM install
+    WHERE game_id = 'B' AND install_date BETWEEN '2025-03-03' AND '2025-05-04'
+      AND campaign_name <> '이름 미등록'
+    GROUP BY campaign_name
+    ORDER BY "설치 수" DESC
+  answer: 검색 광고의 가입률이 가장 높습니다. 24시간 안 가입률은 B 검색 상시가 63.8%, 배너가 56.3%입니다. 게임 B의 캠페인은 이 세 가지입니다.
+check:
+  read: 캠페인마다 한 줄. 이름이 등록되지 않은 캠페인도 빼지 않고 「이름 미등록」으로 낸다.
+  period: 2025-03-03 ~ 2025-05-04
+  ambiguous: 없음
+  requirements:
+    - {need: 게임 B만, quote: 게임 B를 설치한 건}
+    - {need: 캠페인별로 모두, quote: 캠페인별로 나눠서}
+    - {need: 설치한 날 기준 3/3 ~ 5/4, quote: 3월 3일부터 5월 4일까지}
+    - {need: 지표 세 가지, quote: "설치 수, 24시간 안 가입률, 7일 안 가입률"}
+  sql: |
+    SELECT
+        campaign_name AS "캠페인",
+        COUNT(*) AS "설치 수",
+        100.0 * COUNT_IF(hours_to_signup <= 24 AND observed_hours >= 24) / COUNT_IF(observed_hours >= 24) AS "24시간 안 가입률(%)",
+        100.0 * COUNT_IF(hours_to_signup <= 168 AND observed_hours >= 168) / COUNT_IF(observed_hours >= 168) AS "7일 안 가입률(%)"
+    FROM install
+    WHERE game_id = 'B' AND install_date >= '2025-03-03' AND install_date <= '2025-05-04'
+    GROUP BY campaign_name
+judge:
+  verdict: 정답
+  reason: 세 줄의 값이 검산과 모두 같다.
+  cause: null
+  requirements: {Q01: 일치, Q02: 일치, Q03: 일치, Q04: 일치}
+  sql: {result: 일치, basis: [S01, S02]}
+  rules: {result: 일치, basis: [R01, R02]}
+  sentences: {B01: 맞음, B02: 맞음}
+  quotes:
+    - {from: SQL, text: GROUP BY campaign_name}
+    - {from: 답, text: 캠페인 3개의 가입률이 모두 표와 같습니다.}
+human:
+  verdict: 오류
+  reason: 이름 없는 캠페인 한 줄이 빠졌다. 「세 가지입니다」라는 문장도 틀렸다.
+  short: 사람이 비교표를 보고 오류로 정함

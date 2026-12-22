@@ -1,0 +1,62 @@
+# 에이전트의 오류를 잡은 건. 분모에서 예전 유저를 빼지 않아 결론이 뒤집혔다
+id: caught
+tab: 오류를 잡은 건
+asked_at: 2025-05-13 10:05:00
+question: 게임 B 이벤트(4월 21일 ~ 5월 10일) 때 가입률이 떨어졌어. 예전 유저가 다시 설치해서 그런 거야? 평소(3월 24일 ~ 4월 20일)와 견줘 줘.
+columns: [기간, 설치 수, 24시간 안 가입률(%), 예전 유저 뺀 가입률(%)]
+keys: [기간]
+agent:
+  sql: |
+    SELECT
+        CASE WHEN install_date < '2025-04-21' THEN '평소' ELSE '이벤트' END AS "기간",
+        COUNT(*) AS "설치 수",
+        ROUND(100 * COUNT_IF(hours_to_signup <= 24) / COUNT(*), 1) AS "24시간 안 가입률(%)",
+        -- 예전 유저를 뺀다
+        ROUND(100 * COUNT_IF(hours_to_signup <= 24 AND NOT is_returning_user) / COUNT(*), 1) AS "예전 유저 뺀 가입률(%)"
+    FROM install
+    WHERE game_id = 'B' AND install_date BETWEEN '2025-03-24' AND '2025-05-10' AND observed_hours >= 24
+    GROUP BY 1
+    ORDER BY MIN(install_date)
+  answer: 예전 유저 때문은 아닙니다. 예전 유저를 빼도 가입률은 64.1%에서 49.1%로 똑같이 떨어졌습니다.
+check:
+  read: 예전 유저를 빼려면 가입한 사람에서만이 아니라 설치한 사람에서도 빼야 한다. 정의에 「분모와 분자에서 모두 뺀」이라고 적혀 있다.
+  period: 2025-03-24 ~ 2025-05-10, 나누는 날 2025-04-21
+  ambiguous: 없음
+  requirements:
+    - {need: 게임 B만, quote: 게임 B}
+    - {need: 이벤트 기간과 평소로 나눔, quote: 평소(3월 24일 ~ 4월 20일)와 견줘 줘}
+    - {need: 예전 유저를 뺀 가입률, quote: 예전 유저가 다시 설치해서 그런 거야}
+  sql: |
+    WITH b AS (
+        SELECT
+            IF(install_date >= '2025-04-21', '이벤트', '평소') AS period,
+            hours_to_signup <= 24 AS joined,
+            is_returning_user AS old_user
+        FROM install
+        WHERE game_id = 'B' AND observed_hours >= 24
+          AND install_date >= '2025-03-24' AND install_date <= '2025-05-10'
+    )
+    SELECT
+        period AS "기간",
+        COUNT(*) AS "설치 수",
+        100.0 * COUNT_IF(joined) / COUNT(*) AS "24시간 안 가입률(%)",
+        100.0 * COUNT_IF(joined AND NOT old_user) / COUNT_IF(NOT old_user) AS "예전 유저 뺀 가입률(%)"
+    FROM b
+    GROUP BY period
+judge:
+  verdict: 오류
+  error_kind: 분모가 정의와 다름
+  reason: 예전 유저를 가입한 사람에서만 빼고 설치 수에서는 빼지 않았다. 바로잡으면 가입률은 거의 떨어지지 않아 결론이 반대가 된다.
+  cause: 에이전트
+  requirements: {Q01: 일치, Q02: 일치, Q03: 불일치}
+  sql: {result: 불일치, basis: [S07], exceptions: {S07: 분모 COUNT(*)에 예전 유저가 남아 있음}}
+  rules: {result: 불일치, basis: [R03]}
+  sentences: {B01: 틀림, B02: 틀림}
+  quotes:
+    - {from: SQL, text: "COUNT_IF(hours_to_signup <= 24 AND NOT is_returning_user) / COUNT(*)"}
+    - {from: 정의, text: 확인된 예전 유저를 분모와 분자에서 모두 뺀 24시간 안 가입률.}
+    - {from: 답, text: 예전 유저 때문은 아닙니다.}
+human:
+  verdict: 오류
+  reason: 분모가 정의와 다르고, 그래서 결론까지 반대로 나갔다.
+  short: 오류로 확정. 결론까지 뒤집힌 답
